@@ -1,0 +1,6 @@
+{
+  "name": "ForgeWorks",
+  "description": "All-in-one AI creation studio for building websites, mobile apps, structured PDF reports, playable 2D and 3D games, code, and design systems.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

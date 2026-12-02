@@ -1,0 +1,562 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['website', 'mobile_app', 'document', 'game', 'code', 'design'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'category', 'techStack', 'summary',
+          'entryPreviewFile', 'buildAndDeployNotes', 'limitations',
+          'currentVersion', 'fileCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'category', 'techStack', 'summary',
+          'entryPreviewFile', 'buildAndDeployNotes', 'limitations',
+          'currentVersion', 'fileCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == projectId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.category is string
+        && isValidCategory(data.category)
+        && data.techStack is string
+        && data.techStack.size() <= 200
+        && data.summary is string
+        && data.summary.size() <= 2000
+        && data.entryPreviewFile is string
+        && data.entryPreviewFile.size() <= 200
+        && data.buildAndDeployNotes is string
+        && data.buildAndDeployNotes.size() <= 8000
+        && data.limitations is string
+        && data.limitations.size() <= 4000
+        && data.currentVersion is int
+        && data.currentVersion >= 1
+        && data.currentVersion <= 10000
+        && data.fileCount is int
+        && data.fileCount >= 0
+        && data.fileCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectFile(data, projectId, fileId) {
+      return data.keys().hasAll(['id', 'projectId', 'ownerId', 'path', 'language', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'projectId', 'ownerId', 'path', 'language', 'content', 'createdAt', 'updatedAt'])
+        && data.id is string
+        && data.id == fileId
+        && isValidId(data.id)
+        && data.projectId is string
+        && data.projectId == projectId
+        && isValidId(data.projectId)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.path is string
+        && data.path.size() >= 1
+        && data.path.size() <= 256
+        && data.language is string
+        && data.language.size() >= 1
+        && data.language.size() <= 40
+        && data.content is string
+        && data.content.size() <= 400000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectVersion(data, projectId, versionId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'versionNumber', 'label',
+          'summary', 'entryPreviewFile', 'files', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'versionNumber', 'label',
+          'summary', 'entryPreviewFile', 'files', 'createdAt'
+        ])
+        && data.id is string
+        && data.id == versionId
+        && isValidId(data.id)
+        && data.projectId is string
+        && data.projectId == projectId
+        && isValidId(data.projectId)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.versionNumber is int
+        && data.versionNumber >= 1
+        && data.versionNumber <= 10000
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 200
+        && data.summary is string
+        && data.summary.size() <= 2000
+        && data.entryPreviewFile is string
+        && data.entryPreviewFile.size() <= 200
+        && data.files is list
+        && data.files.size() <= 30
+        && (data.files.size() == 0 || (
+          data.files[0] is map
+          && data.files[0].keys().hasAll(['path', 'language', 'content'])
+          && data.files[0].keys().hasOnly(['path', 'language', 'content'])
+          && data.files[0].path is string
+          && data.files[0].language is string
+          && data.files[0].content is string
+        ))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStoreProduct(data, projectId, productId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'title', 'slug', 'description', 'category',
+          'price', 'stock', 'sku', 'featured', 'rating', 'reviewCount',
+          'variationsJson', 'imageUrl', 'seoTitle', 'seoDescription', 'seoKeywords',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'title', 'slug', 'description', 'category',
+          'price', 'discountPrice', 'stock', 'sku', 'featured', 'rating', 'reviewCount',
+          'variationsJson', 'imageUrl', 'seoTitle', 'seoDescription', 'seoKeywords',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == productId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 180
+        && data.description is string && data.description.size() <= 4000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && (!('discountPrice' in data) || (data.discountPrice is number && data.discountPrice >= 0 && data.discountPrice <= 10000000))
+        && data.stock is int && data.stock >= 0 && data.stock <= 1000000
+        && data.sku is string && data.sku.size() <= 80
+        && data.featured is bool
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000
+        && data.variationsJson is string && data.variationsJson.size() <= 16000
+        && data.imageUrl is string && data.imageUrl.size() <= 150000
+        && data.seoTitle is string && data.seoTitle.size() <= 180
+        && data.seoDescription is string && data.seoDescription.size() <= 400
+        && data.seoKeywords is string && data.seoKeywords.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreOrder(data, projectId, orderId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'orderNumber', 'customerId', 'customerName',
+          'customerEmail', 'shippingAddress', 'itemsJson', 'subtotal', 'discountAmount',
+          'shippingAmount', 'taxAmount', 'total', 'paymentProvider', 'paymentStatus',
+          'fulfillmentStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'orderNumber', 'customerId', 'customerName',
+          'customerEmail', 'shippingAddress', 'itemsJson', 'subtotal', 'discountAmount',
+          'couponCode', 'shippingAmount', 'taxAmount', 'total', 'paymentProvider',
+          'paymentStatus', 'paymentReference', 'fulfillmentStatus', 'trackingNumber',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == orderId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 64
+        && data.customerId is string && data.customerId.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 180
+        && data.shippingAddress is string && data.shippingAddress.size() <= 500
+        && data.itemsJson is string && data.itemsJson.size() <= 64000
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000000
+        && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 64))
+        && data.shippingAmount is number && data.shippingAmount >= 0 && data.shippingAmount <= 1000000
+        && data.taxAmount is number && data.taxAmount >= 0 && data.taxAmount <= 10000000
+        && data.total is number && data.total >= 0 && data.total <= 100000000
+        && data.paymentProvider in ['stripe', 'razorpay', 'cod']
+        && data.paymentStatus in ['awaiting_payment', 'paid', 'pending_cod', 'failed']
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 200))
+        && data.fulfillmentStatus in ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreCustomer(data, projectId, customerId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'name', 'email', 'phone', 'address',
+          'city', 'postalCode', 'country', 'orderCount', 'totalSpent', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'name', 'email', 'phone', 'address',
+          'city', 'postalCode', 'country', 'orderCount', 'totalSpent', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == customerId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.phone is string && data.phone.size() <= 40
+        && data.address is string && data.address.size() <= 300
+        && data.city is string && data.city.size() <= 100
+        && data.postalCode is string && data.postalCode.size() <= 32
+        && data.country is string && data.country.size() <= 80
+        && data.orderCount is int && data.orderCount >= 0 && data.orderCount <= 100000
+        && data.totalSpent is number && data.totalSpent >= 0 && data.totalSpent <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreCoupon(data, projectId, couponId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'code', 'discountType', 'value',
+          'minOrderAmount', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'code', 'discountType', 'value',
+          'minOrderAmount', 'active', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == couponId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 40
+        && data.discountType in ['percent', 'fixed']
+        && data.value is number && data.value >= 0 && data.value <= 1000000
+        && data.minOrderAmount is number && data.minOrderAmount >= 0 && data.minOrderAmount <= 1000000
+        && data.active is bool
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreReview(data, projectId, reviewId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'productId', 'authorName',
+          'rating', 'comment', 'verifiedPurchase', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'productId', 'authorName',
+          'rating', 'comment', 'verifiedPurchase', 'createdAt'
+        ])
+        && data.id is string && data.id == reviewId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 2000
+        && data.verifiedPurchase is bool
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid
+        && isValidProject(incoming(), projectId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'techStack', 'summary', 'entryPreviewFile',
+            'buildAndDeployNotes', 'limitations', 'currentVersion', 'fileCount', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+
+      match /files/{fileId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(fileId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(fileId)
+          && isValidProjectFile(incoming(), projectId, fileId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(fileId)
+          && existing().ownerId == request.auth.uid
+          && isValidProjectFile(incoming(), projectId, fileId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['path', 'language', 'content', 'updatedAt'])
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(fileId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /versions/{versionId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(versionId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(versionId)
+          && isValidProjectVersion(incoming(), projectId, versionId)
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(versionId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /products/{productId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(productId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(productId)
+          && isValidStoreProduct(incoming(), projectId, productId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(productId)
+          && existing().ownerId == request.auth.uid
+          && isValidStoreProduct(incoming(), projectId, productId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'slug', 'description', 'category', 'price', 'discountPrice',
+            'stock', 'sku', 'featured', 'rating', 'reviewCount', 'variationsJson',
+            'imageUrl', 'seoTitle', 'seoDescription', 'seoKeywords', 'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(productId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /orders/{orderId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(orderId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(orderId)
+          && isValidStoreOrder(incoming(), projectId, orderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(orderId)
+          && existing().ownerId == request.auth.uid
+          && isValidStoreOrder(incoming(), projectId, orderId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderNumber == existing().orderNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'paymentStatus', 'paymentReference', 'fulfillmentStatus', 'trackingNumber', 'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(orderId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /customers/{customerId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(customerId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(customerId)
+          && isValidStoreCustomer(incoming(), projectId, customerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(customerId)
+          && existing().ownerId == request.auth.uid
+          && isValidStoreCustomer(incoming(), projectId, customerId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'email', 'phone', 'address', 'city', 'postalCode',
+            'country', 'orderCount', 'totalSpent', 'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(customerId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /coupons/{couponId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(couponId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(couponId)
+          && isValidStoreCoupon(incoming(), projectId, couponId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(couponId)
+          && existing().ownerId == request.auth.uid
+          && isValidStoreCoupon(incoming(), projectId, couponId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'discountType', 'value', 'minOrderAmount', 'active', 'expiresAt', 'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(couponId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /reviews/{reviewId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(reviewId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(reviewId)
+          && isValidStoreReview(incoming(), projectId, reviewId)
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(reviewId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}
+
